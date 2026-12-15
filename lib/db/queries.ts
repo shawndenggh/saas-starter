@@ -1,10 +1,16 @@
 import { desc, and, eq, isNull } from 'drizzle-orm';
-import { db } from './drizzle';
+import { db, isDatabaseConfigured } from './drizzle';
 import { activityLogs, teamMembers, teams, users } from './schema';
 import { cookies } from 'next/headers';
 import { verifyToken } from '@/lib/auth/session';
 
 export async function getUser() {
+  // Without a database we cannot look up a session user; treat the visitor as
+  // signed out so pages that don't need data can still render.
+  if (!isDatabaseConfigured()) {
+    return null;
+  }
+
   const sessionCookie = (await cookies()).get('session');
   if (!sessionCookie || !sessionCookie.value) {
     return null;
@@ -81,7 +87,9 @@ export async function getUserWithTeam(userId: number) {
 export async function getActivityLogs() {
   const user = await getUser();
   if (!user) {
-    throw new Error('User not authenticated');
+    // Protected by middleware; render an empty list instead of throwing so
+    // prerendering and signed-out visits don't crash the page.
+    return [];
   }
 
   return await db
