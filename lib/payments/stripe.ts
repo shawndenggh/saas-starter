@@ -7,8 +7,35 @@ import {
   updateTeamSubscription
 } from '@/lib/db/queries';
 
-export const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, {
-  apiVersion: '2025-04-30.basil'
+let stripeInstance: Stripe | undefined;
+
+/**
+ * Lazily create the Stripe client so pages that render without payments
+ * (for example the sign-in page) do not fail when STRIPE_SECRET_KEY is absent.
+ */
+export function getStripe(): Stripe {
+  if (!stripeInstance) {
+    const secretKey = process.env.STRIPE_SECRET_KEY;
+
+    if (!secretKey) {
+      throw new Error('STRIPE_SECRET_KEY environment variable is not set');
+    }
+
+    stripeInstance = new Stripe(secretKey, {
+      apiVersion: '2025-04-30.basil'
+    });
+  }
+
+  return stripeInstance;
+}
+
+export const stripe = new Proxy({} as Stripe, {
+  get(_target, property) {
+    const instance = getStripe();
+    const value = Reflect.get(instance, property, instance);
+
+    return typeof value === 'function' ? value.bind(instance) : value;
+  }
 });
 
 export async function createCheckoutSession({
@@ -147,6 +174,11 @@ export async function handleSubscriptionChange(
 }
 
 export async function getStripePrices() {
+  if (!process.env.STRIPE_SECRET_KEY) {
+    // Pricing page falls back to its default plan values without Stripe.
+    return [];
+  }
+
   const prices = await stripe.prices.list({
     expand: ['data.product'],
     active: true,
@@ -165,6 +197,11 @@ export async function getStripePrices() {
 }
 
 export async function getStripeProducts() {
+  if (!process.env.STRIPE_SECRET_KEY) {
+    // Pricing page falls back to its default plan values without Stripe.
+    return [];
+  }
+
   const products = await stripe.products.list({
     active: true,
     expand: ['data.default_price']
