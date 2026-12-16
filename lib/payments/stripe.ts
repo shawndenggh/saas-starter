@@ -7,8 +7,34 @@ import {
   updateTeamSubscription
 } from '@/lib/db/queries';
 
-export const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, {
-  apiVersion: '2025-04-30.basil'
+let stripeInstance: Stripe | null = null;
+
+export function isStripeConfigured() {
+  return Boolean(process.env.STRIPE_SECRET_KEY);
+}
+
+function getStripe(): Stripe {
+  if (!stripeInstance) {
+    const apiKey = process.env.STRIPE_SECRET_KEY;
+    if (!apiKey) {
+      throw new Error(
+        'STRIPE_SECRET_KEY environment variable is not set. Connect Stripe to use checkout, billing and subscription features.'
+      );
+    }
+    stripeInstance = new Stripe(apiKey, {
+      apiVersion: '2025-04-30.basil'
+    });
+  }
+  return stripeInstance;
+}
+
+// Created on first use so pages that don't need Stripe can render without it.
+export const stripe: Stripe = new Proxy({} as Stripe, {
+  get(_target, property) {
+    const instance = getStripe();
+    const value = Reflect.get(instance as object, property);
+    return typeof value === 'function' ? value.bind(instance) : value;
+  }
 });
 
 export async function createCheckoutSession({
@@ -146,7 +172,27 @@ export async function handleSubscriptionChange(
   }
 }
 
-export async function getStripePrices() {
+export type StripePriceSummary = {
+  id: string;
+  productId: string;
+  unitAmount: number | null;
+  currency: string;
+  interval: Stripe.Price.Recurring.Interval | undefined;
+  trialPeriodDays: number | null | undefined;
+};
+
+export type StripeProductSummary = {
+  id: string;
+  name: string;
+  description: string | null;
+  defaultPriceId: string | undefined;
+};
+
+export async function getStripePrices(): Promise<StripePriceSummary[]> {
+  if (!isStripeConfigured()) {
+    return [];
+  }
+
   const prices = await stripe.prices.list({
     expand: ['data.product'],
     active: true,
@@ -164,7 +210,11 @@ export async function getStripePrices() {
   }));
 }
 
-export async function getStripeProducts() {
+export async function getStripeProducts(): Promise<StripeProductSummary[]> {
+  if (!isStripeConfigured()) {
+    return [];
+  }
+
   const products = await stripe.products.list({
     active: true,
     expand: ['data.default_price']
